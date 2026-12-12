@@ -14,6 +14,10 @@ open it, and a point is added to your history each day, so the curve builds itse
 
 > The screenshots use sample data.
 
+## Install
+
+Download `Wealth.apk` from the [latest release](https://github.com/Paquereauman/wealth-tracker/releases/latest) and open it on your Android phone (allow installs from unknown sources). The app starts with sample data: replace it in the Edit tab.
+
 ## Features
 
 - **Home**: total in € and ¥, change since the last snapshot, allocation by asset, live prices.
