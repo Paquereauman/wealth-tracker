@@ -76,22 +76,20 @@ function quoteOf(tk) {
   return { p, prev: prev > 0 ? prev : null, dev: norm(raw.dev) || "USD", nom: raw.nom || k, date: raw.date || null };
 }
 
-/* ---------- Prices: Yahoo then Stooq ---------- */
-function splitCsv(line) {
-  const out = []; let cur = "", quoted = false;
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i];
-    if (quoted) { if (c === '"') { if (line[i + 1] === '"') { cur += '"'; i++; } else quoted = false; } else cur += c; }
-    else if (c === '"') quoted = true;
-    else if (c === ",") { out.push(cur); cur = ""; }
-    else cur += c;
-  }
-  out.push(cur); return out;
+/* ---------- Prices ---------- */
+// Free public quote APIs, no key. Tried in order; the first that answers wins.
+// 1. Tencent Finance (qt.gtimg.cn): reachable from mainland China, US tickers.
+// 2. Yahoo Finance chart API: any market (AAPL, MC.PA, 0700.HK...).
+// 3. Nasdaq.com quote API: US stocks and ETFs.
+async function fromTencent(t) {
+  const raw = String(await nativeGet("https://qt.gtimg.cn/q=us" + encodeURIComponent(t)));
+  const f = raw.split("~");
+  const p = parseFloat(f[3]), prev = parseFloat(f[4]);
+  if (!(f.length > 40 && p > 0)) throw 0;
+  const nom = /^[\x20-\x7e]+$/.test(f[46] || "") ? f[46] : t;
+  return { p, prev: prev > 0 ? prev : null, dev: (f[35] || "USD").trim() || "USD", nom };
 }
-
-async function getQuote(tk) {
-  const t = norm(tk);
-  if (!t) throw new Error("Empty ticker");
+async function fromYahoo(t) {
   for (const host of ["query1.finance.yahoo.com", "query2.finance.yahoo.com"]) {
     try {
       const j = JSON.parse(await nativeGet("https://" + host + "/v8/finance/chart/" + encodeURIComponent(t) + "?range=5d&interval=1d"));
@@ -99,24 +97,35 @@ async function getQuote(tk) {
       const p = Number(meta && meta.regularMarketPrice);
       if (meta && p > 0) {
         const prev = Number(meta.chartPreviousClose);
-        return { p, prev: prev > 0 ? prev : null, dev: norm(meta.currency) || "USD",
-          nom: meta.longName || meta.shortName || t, date: new Date().toISOString() };
+        return { p, prev: prev > 0 ? prev : null, dev: norm(meta.currency) || "USD", nom: meta.longName || meta.shortName || t };
       }
-    } catch (e) { /* next source */ }
+    } catch (e) { /* next host */ }
   }
-  if (!t.includes(".")) { // Stooq only handles US tickers
+  throw 0;
+}
+async function fromNasdaq(t) {
+  for (const cls of ["stocks", "etf"]) {
     try {
-      const rows = String(await nativeGet("https://stooq.com/q/l/?s=" + encodeURIComponent(t.toLowerCase()) + ".us&f=sd2t2ohlcvn&h&e=csv"))
-        .trim().split(/\r?\n/).filter(Boolean).map(splitCsv);
-      if (rows.length > 1) {
-        const head = rows[0].map(h => h.trim().toLowerCase()), ci = head.indexOf("close");
-        const p = ci >= 0 ? parseFloat(String(rows[1][ci]).replace(",", ".")) : NaN;
-        if (isFinite(p) && p > 0) {
-          const ni = head.indexOf("name");
-          return { p, prev: null, dev: "USD", nom: (ni >= 0 && rows[1][ni]) || t, date: new Date().toISOString() };
-        }
+      const j = JSON.parse(await nativeGet("https://api.nasdaq.com/api/quote/" + encodeURIComponent(t) + "/info?assetclass=" + cls));
+      const d = j && j.data, pd = d && d.primaryData;
+      const p = pd && parseFloat(String(pd.lastSalePrice).replace(/[$,]/g, ""));
+      if (p > 0) {
+        const ch = parseFloat(String(pd.netChange).replace(/[$,+]/g, ""));
+        return { p, prev: isFinite(ch) ? p - ch : null, dev: "USD", nom: d.companyName || t };
       }
-    } catch (e) { /* no source */ }
+    } catch (e) { /* next class */ }
+  }
+  throw 0;
+}
+
+async function getQuote(tk) {
+  const t = norm(tk);
+  if (!t) throw new Error("Empty ticker");
+  const us = !t.includes(".");
+  const sources = us ? [fromTencent, fromYahoo, fromNasdaq] : [fromYahoo];
+  for (const src of sources) {
+    try { const q = await src(t); q.date = new Date().toISOString(); return q; }
+    catch (e) { /* next source */ }
   }
   throw new Error("Price not found");
 }

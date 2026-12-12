@@ -40,7 +40,7 @@ The app only calls public price APIs, each with fallbacks so it keeps working wh
 | --- | --- |
 | Crypto | CryptoCompare → Coinbase → CoinGecko → Binance |
 | FX (CNY, USD…) | open.er-api.com → frankfurter.app |
-| Stocks | Yahoo Finance (query1 / query2) → Stooq |
+| Stocks | Tencent Finance (works in mainland China) → Yahoo Finance → Nasdaq.com, all free and keyless |
 
 Stock quotes go through a small native bridge (`NativeNet` in `MainActivity.kt`) so they are not
 blocked by CORS.
