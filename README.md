@@ -20,13 +20,14 @@ open it, and a point is added to your history each day, so the curve builds itse
 - **Chart**: net-worth curve (1M · 3M · 6M · 1Y · All) with touch scrubbing, start / current / gain / high.
 - **Projection**: 6 months to 10 years ahead. Monthly savings are computed from your own track
   record (least-squares trend over your history), or set by hand, with an optional yearly return.
+- **Your own accounts**: add any account with a name and a currency (Revolut in EUR, HSBC in HKD, a USD account…); it is valued in € with the live rate. Hold it to rename or delete.
 - **Any crypto**: add a coin by its symbol (ETH, XRP, DOGE…); the price is checked before it is added.
   Long-press a coin to remove it.
 - **Enter in € or in quantity**: tap the unit next to a coin to type its value in euros; the app works
   out the real quantity from the live price.
 - **Crypto-to-crypto transfer**: convert part of one coin into another at today's price, with a fee %,
   and keep a log of the swaps.
-- **Stocks (Interactive Brokers)**: add positions by ticker (AAPL, VOO, 0700.HK…), quantity and average
+- **Stocks and ETFs (Interactive Brokers)**: search by name or ticker across markets, with a list of popular ETFs (VOO, QQQ, CSPX.L, IWDA.AS, CW8.PA…); add positions, quantity and average
   price; buy more (weighted average price), sell, delete; value vs invested chart, daily change.
 - Stablecoins (USDT, USDC) valued with the live USD→EUR rate.
 - Backup: export / import all data as JSON.

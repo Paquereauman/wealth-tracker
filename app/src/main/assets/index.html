@@ -158,6 +158,7 @@ body::before{content:"";position:fixed;inset:-20% -20% auto -20%;height:70vh;z-i
 .addrow{display:flex;gap:8px;margin-top:10px}
 .addrow input{flex:1;min-width:0;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;color:var(--txt);font-size:15px;font-family:inherit;color-scheme:dark}
 .addrow button{border:0;border-radius:14px;padding:0 18px;font-weight:700;background:var(--card2);color:var(--gold);font-size:20px}
+.addrow select{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:0 8px;color:var(--txt);font-size:14px;font-family:inherit;color-scheme:dark}
 textarea{width:100%;height:120px;background:var(--card);border:1px solid var(--line);border-radius:16px;color:var(--txt);padding:12px;font-family:ui-monospace,monospace;font-size:12px;margin-top:10px}
 
 /* Tab bar */
@@ -331,6 +332,7 @@ function migrate(s) {
   for (const k in old) if (!s.prix.c[k] && old[k]) s.prix.c[k] = old[k];
   s.fx = s.fx || {};
   s.transferts = s.transferts || [];
+  s.custom = s.custom || [];              // user accounts: { k, name, dev }
   return s;
 }
 function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
@@ -357,6 +359,14 @@ const BANKS = [
   { k: "wechat", name: "WeChat Pay", cls: "wx", sym: "微", color: "#2ecc71", unit: "¥", sub: v => fmtNum(v, 0) + " ¥", eur: v => v * S.prix.cnyEur },
   { k: "alipay", name: "Alipay", cls: "ali", sym: "支", color: "#1e90ff", unit: "¥", sub: v => fmtNum(v, 0) + " ¥", eur: v => v * S.prix.cnyEur }
 ];
+// Currencies offered for a custom account (rates come with the EUR table, all currencies)
+const CUR = { EUR: "€", USD: "$", CNY: "¥", HKD: "HK$", GBP: "£", CHF: "Fr", JPY: "¥", SGD: "S$", THB: "฿", KRW: "₩",
+  AUD: "A$", CAD: "C$", TWD: "NT$", VND: "₫", AED: "د.إ", MYR: "RM", IDR: "Rp", INR: "₹" };
+function customAssets() {
+  return (S.custom || []).map(x => ({ k: x.k, custom: true, name: x.name, cls: "", sym: CUR[x.dev] || x.dev, color: `hsl(${hue(x.k)},65%,55%)`,
+    style: `background:linear-gradient(135deg,hsl(${hue(x.k)},65%,48%),hsl(${hue(x.k) + 40},70%,62%));font-size:${(CUR[x.dev] || x.dev).length > 1 ? 13 : 20}px`,
+    unit: x.dev, hint: "in " + x.dev, sub: v => fmtNum(v, 2) + " " + x.dev, eur: v => v * fxToEur(x.dev) }));
+}
 function assets() {
   const cr = S.cryptos.map(c => { const m = cmeta(c);
     return { k: c.toLowerCase(), c, crypto: true, name: m.name, cls: m.cls, style: m.style, sym: m.sym, color: m.color, unit: c,
@@ -364,7 +374,7 @@ function assets() {
   const ib = window.Bourse && S.actions && S.actions.length ? [{ k: "_ib", ro: true, name: "IB Stocks", cls: "", sym: "IB", color: "#8b5cf6",
     style: "background:linear-gradient(135deg,#6d28d9,#a78bfa);font-size:15px", unit: "€",
     sub: () => S.actions.length + " position" + (S.actions.length > 1 ? "s" : "") + " · Interactive Brokers", eur: () => Bourse.valueEur() }] : [];
-  return BANKS.concat(cr, ib);
+  return BANKS.concat(customAssets(), cr, ib);
 }
 
 /* ---------- Formats ---------- */
@@ -597,8 +607,8 @@ const numStr = v => v ? String(+v.toFixed(8)) : "";
 function fieldHtml(a) {
   const q = S.comptes[a.k] || 0, e = a.crypto && inEur[a.k];
   const val = e ? (q ? String(Math.round(q * cprice(a.c) * 100) / 100) : "") : numStr(q);
-  return `<div class="field"><div class="ico ${a.cls}" style="${a.style || ""}">${a.sym}</div>
-      <label for="f-${a.k}">${a.name}<small id="h-${a.k}">${a.crypto ? hintCrypto(a, q) : a.unit === "¥" ? "in yuan" : "in euros"}</small></label>
+  return `<div class="field"${a.custom ? ` data-acc="${a.k}"` : ""}><div class="ico ${a.cls}" style="${a.style || ""}">${a.sym}</div>
+      <label for="f-${a.k}">${a.name}<small id="h-${a.k}">${a.crypto ? hintCrypto(a, q) : a.hint || (a.unit === "¥" ? "in yuan" : "in euros")}</small></label>
       <input id="f-${a.k}" type="text" inputmode="decimal" value="${val}" placeholder="0">
       ${a.crypto ? `<button class="unit${e ? " eur" : ""}" data-u="${a.k}">${e ? "€" : a.unit}</button>` : `<em>${a.unit}</em>`}</div>`;
 }
@@ -606,11 +616,12 @@ function hintCrypto(a, q) { return inEur[a.k] ? "= " + fmtNum(q, q < 1 ? 6 : 4) 
 function readField(a) { const v = parseNum($("f-" + a.k).value); return a.crypto && inEur[a.k] ? (cprice(a.c) ? v / cprice(a.c) : 0) : v; }
 function renderForm() {
   const A = assets().filter(a => !a.ro);
-  $("form").innerHTML = `<div class="grp">Accounts</div>` + A.filter(a => !a.crypto).map(fieldHtml).join("") +
+  $("form").innerHTML = `<div class="grp">Accounts <span>hold an added account to rename</span></div>` + A.filter(a => !a.crypto).map(fieldHtml).join("") +
+    `<div class="addrow acc"><input id="newA" placeholder="New account name (Revolut, HSBC HK…)"><select id="newDev">${Object.keys(CUR).map(c => `<option${c === "EUR" ? " selected" : ""}>${c}</option>`).join("")}</select><button id="addA">+</button></div>` +
     `<div class="grp">Cryptos <span>tap the unit to enter in €</span></div>` + A.filter(a => a.crypto).map(fieldHtml).join("") +
     `<div class="addrow"><input id="newC" placeholder="Add a crypto (ETH, XRP, DOGE…)" autocapitalize="characters"><button id="addC">+</button></div>`;
   A.filter(a => a.crypto).forEach(a => $("f-" + a.k).oninput = () => { $("h-" + a.k).textContent = hintCrypto(a, readField(a)); });
-  $("addC").onclick = addCrypto;
+  $("addC").onclick = addCrypto; $("addA").onclick = addAccount;
   renderTransfer();
 }
 $("form").addEventListener("click", e => {
@@ -623,10 +634,34 @@ $("form").addEventListener("click", e => {
 });
 // Long press on a crypto: remove it from the list
 $("form").addEventListener("contextmenu", e => {
+  const acc = e.target.closest(".field[data-acc]");
+  if (acc) { e.preventDefault(); return editAccount(acc.dataset.acc); }
   const f = e.target.closest(".field"), u = f && f.querySelector(".unit"); if (!u) return; e.preventDefault();
   const a = assets().find(x => x.k === u.dataset.u);
   if (!confirm("Remove " + a.name + " from the list?" + (S.comptes[a.k] ? "\nYou still hold " + fmtNum(S.comptes[a.k], 6) + " " + a.c + "." : ""))) return;
   S.cryptos = S.cryptos.filter(c => c !== a.c); delete S.comptes[a.k]; save(); renderForm(); renderAll(); });
+function addAccount() {
+  const name = $("newA").value.trim().slice(0, 40), dev = $("newDev").value;
+  if (!name) { $("newA").focus(); return toast("Give the account a name"); }
+  if (dev !== "EUR" && !(S.fx && S.fx[dev])) return toast("No rate yet for " + dev + ": refresh with a connection");
+  saveEdits();
+  const k = "acc_" + Date.now().toString(36);
+  S.custom.push({ k, name, dev }); S.comptes[k] = 0; save();
+  toast(name + " added (" + dev + ")"); renderForm(); $("f-" + k).focus();
+}
+function editAccount(k) {
+  const x = S.custom.find(c => c.k === k); if (!x) return;
+  const n = prompt("Rename the account (clear the name to delete it)", x.name);
+  if (n === null) return;
+  saveEdits();
+  if (n.trim()) x.name = n.trim().slice(0, 40);
+  else if (confirm("Delete " + x.name + "?" + (S.comptes[k] ? "\nIts balance (" + fmtNum(S.comptes[k], 2) + " " + x.dev + ") will no longer count." : ""))) {
+    S.custom = S.custom.filter(c => c.k !== k); delete S.comptes[k];
+  } else return;
+  save(); renderForm(); renderAll();
+}
+// Keep what was typed in the form before it is redrawn
+function saveEdits() { assets().filter(a => !a.ro).forEach(a => { const el = $("f-" + a.k); if (el && el.value !== "") S.comptes[a.k] = readField(a); }); }
 async function addCrypto() {
   const c = $("newC").value.trim().toUpperCase().replace(/[^A-Z0-9]/g, ""); if (!c) return;
   if (S.cryptos.includes(c)) return toast(c + " is already in the list");

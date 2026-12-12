@@ -40,6 +40,16 @@ function injectCss() {
 .bs-row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .bs-live{margin-top:10px;padding:12px 14px;border-radius:16px;background:rgba(139,92,246,.08);border:1px solid rgba(139,92,246,.22)}
 .bs-live:empty{display:none}
+.bs-sug{margin-top:8px;max-height:38vh;overflow-y:auto;display:flex;flex-direction:column;gap:6px}
+.bs-sug:empty{display:none}
+.bs-shd{font-size:12px;color:var(--mut);padding:4px 2px;letter-spacing:.04em}
+.bs-srow{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:10px 12px;border-radius:14px;background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.06);color:inherit;font:inherit;cursor:pointer}
+.bs-srow:active{background:rgba(139,92,246,.14)}
+.bs-stk{font-weight:800;min-width:64px;font-size:14px}
+.bs-snm{flex:1;font-size:13px;line-height:1.25;overflow:hidden}
+.bs-snm small{display:block;color:var(--mut);font-size:11px;margin-top:2px}
+.bs-sty{font-size:10px;font-weight:700;padding:3px 8px;border-radius:99px;background:rgba(255,255,255,.08);color:var(--mut)}
+.bs-sty.etf{background:rgba(139,92,246,.2);color:#c4b5fd}
 .bs-lname{font-size:14px;font-weight:650}
 .bs-lprice{font-size:12.5px;color:var(--mut);margin-top:3px}
 .bs-mut{color:var(--mut);font-size:13px}
@@ -97,7 +107,8 @@ async function fromYahoo(t) {
       const p = Number(meta && meta.regularMarketPrice);
       if (meta && p > 0) {
         const prev = Number(meta.chartPreviousClose);
-        return { p, prev: prev > 0 ? prev : null, dev: norm(meta.currency) || "USD", nom: meta.longName || meta.shortName || t };
+        const pence = meta.currency === "GBp" || meta.currency === "GBX", k = pence ? 100 : 1;
+        return { p: p / k, prev: prev > 0 ? prev / k : null, dev: pence ? "GBP" : norm(meta.currency) || "USD", nom: meta.longName || meta.shortName || t };
       }
     } catch (e) { /* next host */ }
   }
@@ -117,6 +128,36 @@ async function fromNasdaq(t) {
   }
   throw 0;
 }
+
+// Search by name or ticker: stocks and ETFs on every market (Yahoo), US fallback (Nasdaq).
+async function searchTickers(q) {
+  const out = [];
+  for (const host of ["query1.finance.yahoo.com", "query2.finance.yahoo.com"]) {
+    try {
+      const j = JSON.parse(await nativeGet("https://" + host + "/v1/finance/search?q=" + encodeURIComponent(q) + "&quotesCount=8&newsCount=0"));
+      (j.quotes || []).forEach(x => {
+        if (x.symbol && /^(EQUITY|ETF|MUTUALFUND)$/.test(x.quoteType))
+          out.push({ s: x.symbol, n: x.longname || x.shortname || x.symbol, type: x.quoteType === "EQUITY" ? "Stock" : x.quoteType === "ETF" ? "ETF" : "Fund", ex: x.exchDisp || x.exchange || "" });
+      });
+      if (out.length) return out;
+    } catch (e) { /* next host */ }
+  }
+  try {
+    const j = JSON.parse(await nativeGet("https://api.nasdaq.com/api/autocomplete/slookup/10?search=" + encodeURIComponent(q)));
+    ((j && j.data) || []).forEach(x => {
+      if (x.symbol) out.push({ s: x.symbol, n: x.name || x.symbol, type: /etf/i.test(x.asset) ? "ETF" : "Stock", ex: x.exchange || "US" });
+    });
+  } catch (e) { /* nothing */ }
+  return out;
+}
+
+// Shown when the search field is empty. UCITS versions are the ones IB sells to EU residents.
+const POPULAR_ETFS = [
+  { s: "VOO", n: "Vanguard S&P 500", ex: "US" }, { s: "QQQ", n: "Invesco Nasdaq 100", ex: "US" },
+  { s: "VTI", n: "Vanguard Total Stock Market", ex: "US" }, { s: "CSPX.L", n: "iShares Core S&P 500 (Acc)", ex: "London" },
+  { s: "VUAA.L", n: "Vanguard S&P 500 (Acc)", ex: "London" }, { s: "IWDA.AS", n: "iShares Core MSCI World (Acc)", ex: "Amsterdam" },
+  { s: "CW8.PA", n: "Amundi MSCI World", ex: "Paris" }, { s: "EQQQ.L", n: "Invesco Nasdaq 100 UCITS", ex: "London" }
+];
 
 async function getQuote(tk) {
   const t = norm(tk);
@@ -325,7 +366,8 @@ function buildSheet() {
       <div class="bs-grab"></div>
       <div class="bs-shead"><div><div class="hello">Position</div><div class="bs-stitle" id="bsStitle">New stock</div></div>
         <button class="bs-x" id="bsX" aria-label="Close">×</button></div>
-      <label class="bs-lab"><span>Ticker</span><input id="bsTk" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="AAPL"></label>
+      <label class="bs-lab"><span>Stock or ETF</span><input id="bsTk" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Name or ticker: Apple, S&amp;P 500, CSPX…"></label>
+      <div class="bs-sug" id="bsSug"></div>
       <div class="bs-live" id="bsLive"></div>
       <div class="bs-row2">
         <label class="bs-lab"><span>Quantity</span><input id="bsQte" type="text" inputmode="decimal" placeholder="0"></label>
@@ -357,16 +399,37 @@ function buildSheet() {
   $("bsDel").onclick = deleteAction; $("bsTradeOk").onclick = confirmTrade;
   $("bsTradeCancel").onclick = () => { $("bsTrade").hidden = true; };
   $("bsTk").addEventListener("input", onTickerInput);
+  $("bsSug").addEventListener("click", e => { const b = e.target.closest(".bs-srow"); if (b) pickSuggestion(b.dataset.s); });
   document.addEventListener("keydown", e => { if (e.key === "Escape" && $("bsOvl").classList.contains("on")) closeSheet(); });
 }
 
+let sugTimer = 0, sugSeq = 0;
+function sugRow(x) {
+  return `<button type="button" class="bs-srow" data-s="${esc(x.s)}"><span class="bs-stk">${esc(x.s)}</span>
+    <span class="bs-snm">${esc(x.n)}<small>${esc(x.ex || "")}</small></span>${x.type ? `<span class="bs-sty ${x.type === "ETF" ? "etf" : ""}">${esc(x.type)}</span>` : ""}</button>`;
+}
+function showPopular() {
+  const el = $("bsSug"); if (!el) return;
+  el.innerHTML = '<div class="bs-shd">Popular ETFs</div>' + POPULAR_ETFS.map(x => sugRow(Object.assign({ type: "ETF" }, x))).join("");
+}
+function pickSuggestion(sym) {
+  $("bsTk").value = sym; $("bsSug").innerHTML = ""; sugSeq++;
+  clearTimeout(quoteTimer); previewQuote(norm(sym));
+}
 function onTickerInput(e) {
-  const clean = e.target.value.toUpperCase().replace(/[^A-Z0-9.\-=^]/g, "");
-  if (e.target.value !== clean) e.target.value = clean;
-  const tk = norm(clean);
-  pending = null; clearTimeout(quoteTimer);
-  if (!tk) { $("bsLive").innerHTML = ""; return; }
-  quoteTimer = setTimeout(() => previewQuote(tk), 600);
+  const raw = e.target.value, txt = raw.trim();
+  pending = null; clearTimeout(quoteTimer); clearTimeout(sugTimer);
+  if (!txt) { $("bsLive").innerHTML = ""; showPopular(); return; }
+  const tk = norm(txt);
+  if (/^[A-Z0-9.\-=^]{1,15}$/.test(tk)) quoteTimer = setTimeout(() => previewQuote(tk), 600);
+  else $("bsLive").innerHTML = "";
+  sugTimer = setTimeout(async () => {
+    const seq = ++sugSeq, el = $("bsSug");
+    el.innerHTML = '<div class="bs-shd">Searching…</div>';
+    const res = await searchTickers(txt);
+    if (seq !== sugSeq) return;
+    el.innerHTML = res.length ? res.map(sugRow).join("") : '<div class="bs-shd">No match. For London, Amsterdam or Paris add .L, .AS or .PA</div>';
+  }, 400);
 }
 
 function showLive(q) {
@@ -409,6 +472,7 @@ function openSheet(tk) {
     $("bsDev").value = a && CURRENCIES.includes(norm(a.dev)) ? norm(a.dev) : "USD";
     $("bsEditActions").hidden = !a; $("bsTrade").hidden = true;
     if (q) showLive(pending); else $("bsLive").innerHTML = "";
+    if (a) $("bsSug").innerHTML = ""; else showPopular();
     const ovl = $("bsOvl");
     if (!ovl.classList.contains("on")) oldOverflow = document.body.style.overflow;
     ovl.classList.add("on"); ovl.setAttribute("aria-hidden", "false");
